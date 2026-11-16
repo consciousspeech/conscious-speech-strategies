@@ -151,9 +151,16 @@ export interface Timesheet {
   status: TimesheetStatus;
   total_hours: number;
   submitted_at: string | null;
+  /** Who pressed submit. Differs from user_id when an admin submits on
+   *  someone's behalf, and those stay out of that person's own list. */
+  submitted_by: string | null;
   reviewed_at: string | null;
   reviewed_by: string | null;
   notes: string | null;
+  /** Set when the staff member asks for this timesheet to be withdrawn.
+   *  Only an admin can act on it. */
+  withdrawal_requested_at: string | null;
+  withdrawal_reason: string | null;
   created_at: string;
   // joined
   profile?: Profile;

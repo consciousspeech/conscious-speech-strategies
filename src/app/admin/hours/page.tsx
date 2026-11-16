@@ -166,6 +166,10 @@ export default function HoursPage() {
 
               const { data: ts, error } = await supabase.from("timesheets").insert({
                 user_id: targetUserId,
+                // Who pressed submit, as opposed to whose hours these are.
+                // A timesheet Rachel submits for someone stays off that
+                // person's own Timesheets page.
+                submitted_by: user.id,
                 period_start: tsDateFrom,
                 period_end: tsDateTo,
                 status: "submitted",

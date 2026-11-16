@@ -25,6 +25,8 @@ interface TimesheetRow {
   submitted_at: string | null;
   reviewed_at: string | null;
   notes: string | null;
+  withdrawal_requested_at: string | null;
+  withdrawal_reason: string | null;
   created_at: string;
   profile: { name: string; rate_per_hour: number | null; internal_rate: number | null } | null;
   timesheet_hours: { hours: HourEntry }[];
@@ -97,6 +99,19 @@ export default function PaymentsPage() {
       else next.add(key);
       return next;
     });
+  }
+
+  async function dismissWithdrawalRequest(id: string) {
+    if (!confirm("Decline this withdrawal request? The timesheet is left exactly as it is.")) return;
+    const { error } = await supabase
+      .from("timesheets")
+      .update({ withdrawal_requested_at: null, withdrawal_reason: null })
+      .eq("id", id);
+    if (error) {
+      alert("Error declining the request: " + error.message);
+      return;
+    }
+    loadData();
   }
 
   async function updateStatus(id: string, status: "approved" | "rejected") {
@@ -182,6 +197,11 @@ export default function PaymentsPage() {
                     <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide ${statusColors[ts.status] || ""}`}>
                       {ts.status}
                     </span>
+                    {ts.withdrawal_requested_at && (
+                      <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-amber-100 text-amber-700">
+                        Withdrawal requested
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex gap-2 shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
@@ -248,6 +268,34 @@ export default function PaymentsPage() {
                     </button>
                   </div>
                 </div>
+
+                {ts.withdrawal_requested_at && (
+                  <div
+                    className="border-t border-amber-200 bg-amber-50 px-5 py-3"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <p className="text-[13px] text-amber-900">
+                      <span className="font-semibold">
+                        {ts.profile?.name || "The staff member"} asked for this to be withdrawn
+                      </span>
+                      {" — "}
+                      {new Date(ts.withdrawal_requested_at).toLocaleDateString()}
+                    </p>
+                    {ts.withdrawal_reason && (
+                      <p className="mt-1 text-[13px] text-amber-800">{ts.withdrawal_reason}</p>
+                    )}
+                    <p className="mt-2 text-[12px] text-amber-700">
+                      Deleting the timesheet grants the request — the logged hours are kept either
+                      way — and declining leaves it exactly as it is.
+                    </p>
+                    <button
+                      onClick={() => dismissWithdrawalRequest(ts.id)}
+                      className="mt-2 px-2.5 py-1 bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 rounded text-[11px] font-medium transition-colors cursor-pointer"
+                    >
+                      Decline request
+                    </button>
+                  </div>
+                )}
 
                 {/* Expanded detail \u2014 grouped by date */}
                 {isOpen && (
