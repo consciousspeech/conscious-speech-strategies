@@ -58,14 +58,18 @@ const CONSULT_PATTERN = /consult/i;
  * AND 30 of language — 60 minutes of contact time a week in total. The two
  * services aren't tracked separately yet; the total is what the report checks.
  */
-function collectWeeklyMatches(text: string): { value: number; start: number; end: number }[] {
+function collectMatches(
+  text: string,
+  patterns: RegExp[],
+  max: number
+): { value: number; start: number; end: number }[] {
   const matches: { value: number; start: number; end: number }[] = [];
-  for (const pattern of WEEKLY_PATTERNS) {
+  for (const pattern of patterns) {
     pattern.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = pattern.exec(text)) !== null) {
       const n = parseInt(m[1], 10);
-      if (!Number.isFinite(n) || n <= 0 || n > 600) continue;
+      if (!Number.isFinite(n) || n <= 0 || n > max) continue;
       matches.push({ value: n, start: m.index, end: m.index + m[0].length });
     }
   }
@@ -82,13 +86,62 @@ function collectWeeklyMatches(text: string): { value: number; start: number; end
 
 /** Read one service-minutes string. Does not decide which string to read. */
 function readText(text: string): { minutes: number | null; reason?: WeeklyRequirement["reason"] } {
-  const weekly = collectWeeklyMatches(text);
+  const weekly = collectMatches(text, WEEKLY_PATTERNS, 600);
   if (weekly.length > 0) {
     return { minutes: weekly.reduce((sum, m) => sum + m.value, 0) };
   }
   if (MONTHLY_PATTERN.test(text)) return { minutes: null, reason: "monthly" };
   if (CONSULT_PATTERN.test(text)) return { minutes: null, reason: "consult" };
   return { minutes: null, reason: "unrecognized" };
+}
+
+/**
+ * Matches "120 MPM", "120 mins per month", "120 min/mo".
+ *
+ * Kept separate from MONTHLY_PATTERN, which only answers "is this monthly?"
+ * so the weekly report can say why a student is not on it. These extract the
+ * figure.
+ */
+const MONTHLY_PATTERNS: RegExp[] = [
+  /(\d{1,4})\s*(?:mpm|m\.p\.m\.?)/gi,
+  /(\d{1,4})\s*(?:mins?|minutes?)?\s*(?:\/|per\s+|a\s+)?\s*(?:month|monthly|mo)\b/gi,
+];
+
+/**
+ * Required minutes per MONTH, or null when the text names none.
+ *
+ * Same precedence as the weekly figure: the current IEP wins, the student
+ * record is the fallback. The weekly override is deliberately ignored -- it
+ * is a weekly number and says nothing about a monthly obligation.
+ *
+ * Split services are summed, so "SI: 180 MPM, LI: 60 MPM" is 240 minutes of
+ * contact a month, the same way the weekly reader totals "SI- 30 MPW, LI- 30
+ * MPW".
+ */
+export function getMonthlyRequirement(input: {
+  iepText?: string | null;
+  studentText?: string | null;
+}): { minutes: number | null; text?: string } {
+  const text = (input.iepText || "").trim() || (input.studentText || "").trim();
+  if (!text) return { minutes: null };
+  const found = collectMatches(text, MONTHLY_PATTERNS, 2400);
+  if (found.length === 0) return { minutes: null, text };
+  return { minutes: found.reduce((sum, m) => sum + m.value, 0), text };
+}
+
+/**
+ * Whether this student is owed a consult.
+ *
+ * True for a consult-only student and equally for one whose IEP pairs a
+ * consult with direct service ("LI: 30 MPW SI: Consult") -- there the consult
+ * is owed on top of the weekly minutes, not instead of them.
+ */
+export function requiresConsult(input: {
+  iepText?: string | null;
+  studentText?: string | null;
+}): boolean {
+  const text = (input.iepText || "").trim() || (input.studentText || "").trim();
+  return CONSULT_PATTERN.test(text);
 }
 
 /**

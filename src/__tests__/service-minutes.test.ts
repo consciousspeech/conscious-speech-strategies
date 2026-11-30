@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getWeeklyRequirement, getSessionMinutes, getDeliveredMinutes, isConsultSession } from "@/lib/service-minutes";
+import { getWeeklyRequirement, getSessionMinutes, getDeliveredMinutes, isConsultSession, getMonthlyRequirement, requiresConsult } from "@/lib/service-minutes";
 
 // Every string below is a real `service_minutes` value from the production
 // students table, so this suite doubles as a record of what the field
@@ -258,5 +258,69 @@ describe("consult sessions", () => {
     ];
     const delivered = week.reduce((sum, s) => sum + getDeliveredMinutes(s), 0);
     expect(delivered).toBe(0);
+  });
+});
+
+describe("monthly requirement", () => {
+  // Every spelling below is a real value from Rachel's records.
+  it("reads the plain MPM forms", () => {
+    for (const [text, mins] of [
+      ["60 MPM", 60], ["120 MPM", 120], ["90 MPM", 90], ["30 MPM", 30], ["80 MPM", 80],
+      ["LI- 120 MPM", 120], ["LI- 90 MPM", 90], ["SI- 60 MPM", 60],
+      ["SI: 120 MPM", 120], ["SI: 240 MPM", 240],
+    ] as [string, number][]) {
+      expect(getMonthlyRequirement({ studentText: text }).minutes, text).toBe(mins);
+    }
+  });
+
+  it("sums a split monthly service", () => {
+    expect(getMonthlyRequirement({ studentText: "SI: 180 MPM, LI: 60 MPM" }).minutes).toBe(240);
+  });
+
+  it("reads the monthly half of a mixed weekly/monthly entry", () => {
+    expect(getMonthlyRequirement({ studentText: "45 MPW/ 180 MPM" }).minutes).toBe(180);
+    // ...and the weekly reader still sees only the weekly half.
+    expect(getWeeklyRequirement({ studentText: "45 MPW/ 180 MPM" }).minutes).toBe(45);
+  });
+
+  it("reads a monthly figure sitting beside a consult", () => {
+    expect(getMonthlyRequirement({ studentText: "ST: consult, LI 60 MPM" }).minutes).toBe(60);
+  });
+
+  it("returns null when nothing monthly is named", () => {
+    for (const text of ["30 MPW", "Consult", "", "SI- 30 MPW, LI- 30 MPW"]) {
+      expect(getMonthlyRequirement({ studentText: text }).minutes, text).toBeNull();
+    }
+  });
+
+  it("prefers the current IEP over the student record, and ignores the weekly override", () => {
+    expect(
+      getMonthlyRequirement({ iepText: "90 MPM", studentText: "120 MPM" }).minutes
+    ).toBe(90);
+  });
+});
+
+describe("requiresConsult", () => {
+  it("is true for every consult spelling in the records", () => {
+    for (const text of [
+      "Consult", "consult", "CONSULT", "LI Consult",
+      "LI 30 MPW SI Consult", "LI: 30 MPW SI: Consult",
+      "LI: 60 MPW, SI: Consult", "ST: consult, LI 60 MPM",
+    ]) {
+      expect(requiresConsult({ studentText: text }), text).toBe(true);
+    }
+  });
+
+  it("is false when no consult is named", () => {
+    for (const text of ["30 MPW", "120 MPM", "", "SI- 30 MPW, LI- 30 MPW"]) {
+      expect(requiresConsult({ studentText: text }), text).toBe(false);
+    }
+  });
+
+  it("follows the same precedence as the minutes: current IEP wins", () => {
+    // An IEP rewritten to drop the consult stops owing one, even if the older
+    // imported record still says so.
+    expect(requiresConsult({ iepText: "30 MPW", studentText: "Consult" })).toBe(false);
+    expect(requiresConsult({ iepText: "Consult", studentText: "30 MPW" })).toBe(true);
   });
 });

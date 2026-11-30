@@ -4,7 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { formatLocalDate } from "@/lib/utils";
-import { getWeeklyRequirement, getDeliveredMinutes } from "@/lib/service-minutes";
+import {
+  getWeeklyRequirement,
+  getDeliveredMinutes,
+  getMonthlyRequirement,
+  requiresConsult,
+} from "@/lib/service-minutes";
 
 interface ScheduleSession {
   id: string;
@@ -34,6 +39,21 @@ interface ScheduleStudent {
  * `delivered` counts sessions that happened; `excused` covers time lost to a
  * student absence or a school closure, which isn't ours to make up.
  */
+/** A consult-owing student with no consult logged in the month on screen. */
+interface ConsultDue {
+  student: ScheduleStudent;
+  /** Most recent consult of any month, or null if there has never been one. */
+  lastConsult: string | null;
+}
+
+/** An MPM student under their monthly minutes so far this month. */
+interface MonthlyShortfall {
+  student: ScheduleStudent;
+  required: number;
+  delivered: number;
+  excused: number;
+}
+
 interface ShortfallStudent {
   student: ScheduleStudent;
   required: number;
@@ -88,6 +108,14 @@ function isoDate(date: Date): string {
   const m = String(date.getMonth() + 1).padStart(2, "0");
   const d = String(date.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function startOfMonth(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+
+function endOfMonth(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth() + 1, 0);
 }
 
 function addDays(date: Date, n: number): Date {
@@ -171,6 +199,10 @@ export default function SchedulePage() {
   const supabase = createClient();
   const [weekStart, setWeekStart] = useState(() => startOfWeekMonday(new Date()));
   const [sessions, setSessions] = useState<ScheduleSession[]>([]);
+  // Sessions for the whole calendar month on screen, for the monthly panels.
+  const [monthSessions, setMonthSessions] = useState<ScheduleSession[]>([]);
+  // Most recent consult per student, across all time.
+  const [lastConsultByStudent, setLastConsultByStudent] = useState<Map<string, string>>(new Map());
   const [students, setStudents] = useState<ScheduleStudent[]>([]);
   const [loading, setLoading] = useState(true);
   const [includeWeekend, setIncludeWeekend] = useState(false);
@@ -182,7 +214,9 @@ export default function SchedulePage() {
     let cancelled = false;
     async function load() {
       setLoading(true);
-      const [{ data: sessData }, { data: studData }, { data: iepData }] = await Promise.all([
+      const monthFrom = isoDate(startOfMonth(weekStart));
+      const monthTo = isoDate(endOfMonth(weekStart));
+      const [{ data: sessData }, { data: studData }, { data: iepData }, { data: monthData }, { data: consultData }] = await Promise.all([
         supabase
           .from("sessions")
           .select("id, date, service_time, service_type, push_in_notes, occurred, no_show_type, student:students(id, name, school:schools(id, name, archived))")
@@ -200,6 +234,20 @@ export default function SchedulePage() {
           .from("student_ieps")
           .select("student_id, service_minutes")
           .is("iep_year", null),
+        // The month the displayed week falls in. A week straddling two months
+        // reports against the month its Monday is in.
+        supabase
+          .from("sessions")
+          .select("id, date, service_time, service_type, occurred, no_show_type, student:students(id)")
+          .gte("date", monthFrom)
+          .lte("date", monthTo),
+        // Every consult ever, so a student can be told when theirs last was
+        // rather than just that this month's is missing.
+        supabase
+          .from("sessions")
+          .select("date, student_id")
+          .eq("service_type", "consult")
+          .order("date", { ascending: false }),
       ]);
       if (!cancelled) {
         const iepByStudent = new Map<string, string | null>(
@@ -207,6 +255,13 @@ export default function SchedulePage() {
             .map((r) => [r.student_id, r.service_minutes])
         );
         setSessions((sessData || []) as unknown as ScheduleSession[]);
+        setMonthSessions((monthData || []) as unknown as ScheduleSession[]);
+        const lastConsult = new Map<string, string>();
+        for (const row of ((consultData || []) as { date: string; student_id: string }[])) {
+          // Ordered newest first, so the first sighting of a student is theirs.
+          if (!lastConsult.has(row.student_id)) lastConsult.set(row.student_id, row.date);
+        }
+        setLastConsultByStudent(lastConsult);
         setStudents(
           ((studData || []) as unknown as ScheduleStudent[]).map((s) => ({
             ...s,
@@ -323,10 +378,59 @@ export default function SchedulePage() {
             return gapB - gapA || a.student.name.localeCompare(b.student.name);
           });
 
-        return { ...g, unseenStudents, shortfallStudents };
+        // --- monthly view ------------------------------------------------
+        // A consult is owed once a calendar month and keeps showing until one
+        // is logged, which is the whole point: it should nag until done.
+        const consultDoneThisMonth = new Set(
+          monthSessions
+            .filter((m) => m.service_type === "consult" && m.occurred !== false && m.student?.id)
+            .map((m) => m.student!.id)
+        );
+        const consultsDue: ConsultDue[] = g.roster
+          .filter(
+            (st) =>
+              requiresConsult({
+                iepText: st.iep_service_minutes,
+                studentText: st.service_minutes,
+              }) && !consultDoneThisMonth.has(st.id)
+          )
+          .map((st) => ({ student: st, lastConsult: lastConsultByStudent.get(st.id) ?? null }))
+          // Longest since their last consult first; never-consulted at the top.
+          .sort((a, b) => (a.lastConsult || "").localeCompare(b.lastConsult || "") || a.student.name.localeCompare(b.student.name));
+
+        // Monthly minutes, counted over the calendar month the same way the
+        // weekly figure is counted over the week: consults are worth nothing,
+        // and an absence or closure closes the gap.
+        const monthlyByStudent = new Map<string, { delivered: number; excused: number }>();
+        for (const m of monthSessions) {
+          const id = m.student?.id;
+          if (!id) continue;
+          const bucket = monthlyByStudent.get(id) || { delivered: 0, excused: 0 };
+          const mins = getDeliveredMinutes(m);
+          if (m.occurred !== false) bucket.delivered += mins;
+          else if (m.no_show_type === "student_absent" || m.no_show_type === "school_closure") bucket.excused += mins;
+          monthlyByStudent.set(id, bucket);
+        }
+        const monthlyShortfall: MonthlyShortfall[] = g.roster
+          .map((st) => {
+            const { minutes: required } = getMonthlyRequirement({
+              iepText: st.iep_service_minutes,
+              studentText: st.service_minutes,
+            });
+            const tally = monthlyByStudent.get(st.id) || { delivered: 0, excused: 0 };
+            return { student: st, required: required ?? 0, delivered: tally.delivered, excused: tally.excused };
+          })
+          .filter((r) => r.required > 0 && r.delivered + r.excused < r.required)
+          .sort((a, b) => {
+            const gapA = a.required - a.delivered - a.excused;
+            const gapB = b.required - b.delivered - b.excused;
+            return gapB - gapA || a.student.name.localeCompare(b.student.name);
+          });
+
+        return { ...g, unseenStudents, shortfallStudents, consultsDue, monthlyShortfall };
       })
       .sort((a, b) => a.schoolName.localeCompare(b.schoolName));
-  }, [sessions, students]);
+  }, [sessions, students, monthSessions, lastConsultByStudent]);
 
   const totalScheduled = sessions.length;
 
@@ -384,6 +488,9 @@ export default function SchedulePage() {
               sessions={group.sessions}
               unseenStudents={group.unseenStudents}
               shortfallStudents={group.shortfallStudents}
+              consultsDue={group.consultsDue}
+              monthlyShortfall={group.monthlyShortfall}
+              monthLabel={formatLocalDate(isoDate(startOfMonth(weekStart)), { month: "long", year: "numeric" })}
               weekStart={weekStart}
               dayCount={dayCount}
             />
@@ -399,6 +506,9 @@ function SchoolSchedule({
   sessions,
   unseenStudents,
   shortfallStudents,
+  consultsDue,
+  monthlyShortfall,
+  monthLabel,
   weekStart,
   dayCount,
 }: {
@@ -406,6 +516,9 @@ function SchoolSchedule({
   sessions: ScheduleSession[];
   unseenStudents: ScheduleStudent[];
   shortfallStudents: ShortfallStudent[];
+  consultsDue: ConsultDue[];
+  monthlyShortfall: MonthlyShortfall[];
+  monthLabel: string;
   weekStart: Date;
   dayCount: number;
 }) {
@@ -613,6 +726,71 @@ function SchoolSchedule({
                   className="inline-flex items-center gap-1.5 rounded-md bg-white border border-orange-200 text-orange-900 px-2 py-1 text-[12px] font-medium hover:bg-orange-100 hover:border-orange-300 transition-colors cursor-pointer">
                   {student.name}
                   <span className="tabular-nums text-orange-700/80">
+                    {covered}/{required} min
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {consultsDue.length > 0 && (
+        <div className="mt-3 bg-indigo-50/50 rounded-xl border border-indigo-200/70 shadow-sm p-4">
+          <div className="flex items-center justify-between mb-2 gap-3">
+            <p className="text-[12px] font-semibold text-indigo-800">
+              Consults due in {monthLabel} ({consultsDue.length})
+            </p>
+            <p className="text-[10px] text-indigo-700/70">
+              Owed a consult this month and haven&apos;t had one yet. Stays here until one is logged.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {consultsDue.map(({ student, lastConsult }) => (
+              <Link key={student.id} href={`/admin/students/${student.id}`}
+                title={
+                  (lastConsult
+                    ? `Last consult ${formatLocalDate(lastConsult, { month: "short", day: "numeric", year: "numeric" })}`
+                    : "No consult ever logged") +
+                  `\nIEP: ${student.iep_service_minutes || student.service_minutes || "not recorded"}`
+                }
+                className="inline-flex items-center gap-1.5 rounded-md bg-white border border-indigo-200 text-indigo-900 px-2 py-1 text-[12px] font-medium hover:bg-indigo-100 hover:border-indigo-300 transition-colors cursor-pointer">
+                {student.name}
+                <span className="tabular-nums text-indigo-700/80">
+                  {lastConsult
+                    ? formatLocalDate(lastConsult, { month: "short", day: "numeric" })
+                    : "never"}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {monthlyShortfall.length > 0 && (
+        <div className="mt-3 bg-amber-50/50 rounded-xl border border-amber-200/70 shadow-sm p-4">
+          <div className="flex items-center justify-between mb-2 gap-3">
+            <p className="text-[12px] font-semibold text-amber-800">
+              Monthly minutes so far in {monthLabel} ({monthlyShortfall.length})
+            </p>
+            <p className="text-[10px] text-amber-700/70">
+              Students on monthly (MPM) minutes, counted across the whole month \u2014 early in the month a gap is expected.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {monthlyShortfall.map(({ student, required, delivered, excused }) => {
+              const covered = delivered + excused;
+              return (
+                <Link key={student.id} href={`/admin/students/${student.id}`}
+                  title={
+                    `${delivered} min delivered this month` +
+                    (excused > 0 ? ` \u00b7 ${excused} min excused (absence or closure)` : "") +
+                    ` \u00b7 ${required} min required` +
+                    `\nIEP: ${student.iep_service_minutes || student.service_minutes || "not recorded"}`
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-md bg-white border border-amber-200 text-amber-900 px-2 py-1 text-[12px] font-medium hover:bg-amber-100 hover:border-amber-300 transition-colors cursor-pointer">
+                  {student.name}
+                  <span className="tabular-nums text-amber-700/80">
                     {covered}/{required} min
                   </span>
                 </Link>
