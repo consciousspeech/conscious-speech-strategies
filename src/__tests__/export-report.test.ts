@@ -447,6 +447,24 @@ describe("push-in setting", () => {
     ]);
   });
 
+  it("labels a consult and who it was with", () => {
+    const rows = sessionRows([
+      session({ date: "2026-09-01", service_type: "consult", push_in_notes: "Ms. Rivera" }),
+    ]);
+    expect(rows[0].setting).toBe("Consult \u2014 Ms. Rivera");
+  });
+
+  it("adds the Setting column for a consult, not just a push-in", () => {
+    const report = buildStudentReport(
+      student,
+      [session({ date: "2026-09-01", service_type: "consult", push_in_notes: "Ms. Rivera" })],
+      "2026-09-01",
+      "2026-09-30"
+    );
+    // Without this the consult would be invisible on the report.
+    expect(report.hasPushIn).toBe(true);
+  });
+
   it("still names the service type when no room was recorded", () => {
     const rows = sessionRows([
       session({ date: "2026-09-01", service_type: "push_in" }),

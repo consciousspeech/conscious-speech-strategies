@@ -101,7 +101,9 @@ export interface Session {
   no_show_reason: string | null;
   no_show_type: "student_absent" | "school_activity" | "school_closure" | null;
   service_time: string | null;
-  service_type: "pull_out" | "push_in";
+  /** "consult" is teacher contact: counted as seeing the student, but worth
+   *  no direct-service minutes. */
+  service_type: "pull_out" | "push_in" | "consult";
   push_in_notes: string | null;
   is_makeup: boolean;
   created_at: string;

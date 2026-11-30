@@ -4,13 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { formatLocalDate } from "@/lib/utils";
-import { getWeeklyRequirement, getSessionMinutes } from "@/lib/service-minutes";
+import { getWeeklyRequirement, getDeliveredMinutes } from "@/lib/service-minutes";
 
 interface ScheduleSession {
   id: string;
   date: string;
   service_time: string | null;
-  service_type: "pull_out" | "push_in" | null;
+  service_type: "pull_out" | "push_in" | "consult" | null;
   push_in_notes: string | null;
   occurred: boolean | null;
   no_show_type: "student_absent" | "school_activity" | "school_closure" | null;
@@ -297,7 +297,9 @@ export default function SchedulePage() {
           // Both delivered and excused time are read from the session's own
           // logged time — usually 30 minutes, sometimes less. A blank or
           // unreadable time falls back to a standard session.
-          const mins = getSessionMinutes(s.service_time);
+          // A consult is contact but not direct service, so it yields zero
+          // here while still keeping the student off the "not seen" list.
+          const mins = getDeliveredMinutes(s);
           if (s.occurred !== false) bucket.delivered += mins;
           else if (s.no_show_type === "student_absent" || s.no_show_type === "school_closure") bucket.excused += mins;
           minutesByStudent.set(id, bucket);
@@ -525,7 +527,7 @@ function SchoolSchedule({
                       </p>
                       <p className="text-[10px] leading-tight opacity-75 truncate">
                         {formatMinutes(s.start).replace(" ", "").toLowerCase()}–{formatMinutes(s.end).replace(" ", "").toLowerCase()}
-                        {noShowLabel ? " · " + noShowLabel : s.service_type === "push_in" ? " · push-in" : ""}
+                        {noShowLabel ? " · " + noShowLabel : s.service_type === "push_in" ? " · push-in" : s.service_type === "consult" ? " · consult" : ""}
                       </p>
                     </Link>
                   );

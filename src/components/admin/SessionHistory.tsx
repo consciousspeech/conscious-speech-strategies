@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { formatLocalDate } from "@/lib/utils";
-import { getSessionMinutes } from "@/lib/service-minutes";
+import { getDeliveredMinutes } from "@/lib/service-minutes";
 import type { Goal } from "@/lib/supabase/types";
 
 interface SessionGoalData {
@@ -28,7 +28,7 @@ interface SessionData {
   no_show_reason?: string | null;
   no_show_type?: "student_absent" | "school_activity" | "school_closure" | null;
   service_time?: string | null;
-  service_type?: "pull_out" | "push_in" | null;
+  service_type?: "pull_out" | "push_in" | "consult" | null;
   push_in_notes?: string | null;
   is_makeup?: boolean;
   entered_by_profile: { name: string } | null;
@@ -75,7 +75,7 @@ export default function SessionHistory({ sessions: initialSessions, currentGoals
     date: string;
     notes: string;
     service_time: string;
-    service_type: "pull_out" | "push_in";
+    service_type: "pull_out" | "push_in" | "consult";
     push_in_notes: string;
     attendance: EditAttendance;
     no_show_reason: string;
@@ -138,7 +138,8 @@ export default function SessionHistory({ sessions: initialSessions, currentGoals
         s.no_show_type === "student_absent" ||
         s.no_show_type === "school_closure";
       if (countsTowardMinutes) {
-        const mins = getSessionMinutes(s.service_time);
+        // Zero for a consult: teacher contact, not therapy time.
+        const mins = getDeliveredMinutes(s);
         currentWeek.minutes += mins;
         currentMonth.minutes += mins;
       }
@@ -464,21 +465,22 @@ export default function SessionHistory({ sessions: initialSessions, currentGoals
                       <label className="block text-[12px] font-medium text-slate-500 mb-1">Service Type</label>
                       <select
                         value={editForm.service_type}
-                        onChange={(e) => setEditForm({ ...editForm, service_type: e.target.value as "pull_out" | "push_in" })}
+                        onChange={(e) => setEditForm({ ...editForm, service_type: e.target.value as "pull_out" | "push_in" | "consult" })}
                         className={`w-full ${inputClass} cursor-pointer`}
                       >
                         <option value="pull_out">Pull-out</option>
                         <option value="push_in">Push-in</option>
+                        <option value="consult">Consult (teacher contact)</option>
                       </select>
                     </div>
                     <div>
                       <label className="block text-[12px] font-medium text-slate-500 mb-1">
-                        {editForm.service_type === "push_in" ? "Teacher / room" : "Room"}
+                        {editForm.service_type === "consult" ? "Spoke with" : editForm.service_type === "push_in" ? "Teacher / room" : "Room"}
                       </label>
                       <input
                         value={editForm.push_in_notes}
                         onChange={(e) => setEditForm({ ...editForm, push_in_notes: e.target.value })}
-                        placeholder={editForm.service_type === "push_in" ? "e.g. Ms. Rivera — Room 214" : "e.g. Room 217"}
+                        placeholder={editForm.service_type === "consult" ? "e.g. Ms. Rivera" : editForm.service_type === "push_in" ? "e.g. Ms. Rivera — Room 214" : "e.g. Room 217"}
                         className={`w-full ${inputClass}`}
                       />
                     </div>
@@ -675,6 +677,11 @@ export default function SessionHistory({ sessions: initialSessions, currentGoals
                           Push-in
                         </span>
                       )}
+                      {session.service_type === "consult" && (
+                        <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-indigo-100 text-indigo-700">
+                          Consult
+                        </span>
+                      )}
                       {session.is_makeup && (
                         <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-purple-100 text-purple-700">
                           Make-up
@@ -733,7 +740,7 @@ export default function SessionHistory({ sessions: initialSessions, currentGoals
                   {session.push_in_notes && (
                     <p className="text-xs text-teal-700 mt-2">
                       <span className="font-medium">
-                        {session.service_type === "push_in" ? "Classroom" : "Room"}:
+                        {session.service_type === "consult" ? "Spoke with" : session.service_type === "push_in" ? "Classroom" : "Room"}:
                       </span>{" "}
                       {session.push_in_notes}
                     </p>

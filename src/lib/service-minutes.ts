@@ -125,6 +125,32 @@ export function getWeeklyRequirement(input: WeeklyRequirementInput): WeeklyRequi
   return { minutes: null, source: "none", reason: "empty" };
 }
 
+/**
+ * A consult is time spent with the teacher, not with the student -- roughly
+ * five minutes a month of carryover talk. It is real contact, so the student
+ * stops showing as "not seen this week", but it is not direct service, so it
+ * contributes nothing to the minutes an IEP requires. Counting it would let a
+ * week of nothing but teacher chat read as a week fully served.
+ */
+export function isConsultSession(serviceType: string | null | undefined): boolean {
+  return serviceType === "consult";
+}
+
+/**
+ * Minutes this session puts toward the student's weekly requirement.
+ *
+ * Every tally in the app goes through here rather than calling
+ * `getSessionMinutes` directly, so a consult cannot start counting as therapy
+ * in one screen and not another.
+ */
+export function getDeliveredMinutes(session: {
+  service_type?: string | null;
+  service_time?: string | null;
+}): number {
+  if (isConsultSession(session.service_type)) return 0;
+  return getSessionMinutes(session.service_time);
+}
+
 /** Sessions logged before we captured per-session time are assumed standard 30s. */
 const DEFAULT_SESSION_MINUTES = 30;
 

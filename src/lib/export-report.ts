@@ -161,7 +161,10 @@ function settingFor(session: ReportSessionInput): string {
   // service_type it carries is just the form default.
   if (session.occurred === false) return "";
   const where = (session.push_in_notes || "").trim();
-  const label = session.service_type === "push_in" ? "Push-in" : "Pull-out";
+  const label =
+    session.service_type === "push_in" ? "Push-in"
+      : session.service_type === "consult" ? "Consult"
+      : "Pull-out";
   return where ? `${label} \u2014 ${where}` : label;
 }
 
@@ -320,7 +323,9 @@ export function buildStudentReport(
   ];
 
   const hasPushIn = sessions.some(
-    (s) => s.occurred !== false && s.service_type === "push_in"
+    (s) =>
+      s.occurred !== false &&
+      (s.service_type === "push_in" || s.service_type === "consult")
   );
 
   return { segments, headerFields, attendanceSummary, hasPushIn };

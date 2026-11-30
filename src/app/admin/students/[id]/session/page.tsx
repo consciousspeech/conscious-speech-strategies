@@ -39,7 +39,7 @@ export default function NewSessionPage() {
   const [noShowReason, setNoShowReason] = useState("");
   const occurred = attendance === "occurred";
   const [serviceTime, setServiceTime] = useState("");
-  const [serviceType, setServiceType] = useState<"pull_out" | "push_in">("pull_out");
+  const [serviceType, setServiceType] = useState<"pull_out" | "push_in" | "consult">("pull_out");
   const [pushInNotes, setPushInNotes] = useState("");
   const [isMakeup, setIsMakeup] = useState(false);
   // Sessions already logged for this student on the chosen date.
@@ -192,7 +192,7 @@ export default function NewSessionPage() {
     // For push-in, capture the teacher/room the user typed. For pull-out,
     // auto-fill the default room based on school (if we have one mapped).
     const effectivePushInNotes =
-      serviceType === "push_in"
+      serviceType === "push_in" || serviceType === "consult"
         ? pushInNotes.trim() || null
         : getDefaultPullOutRoom(schoolName);
 
@@ -224,7 +224,13 @@ export default function NewSessionPage() {
     try {
       localStorage.setItem(
         "lastSessionServiceInfo",
-        JSON.stringify({ time: serviceTime.trim(), type: serviceType })
+        JSON.stringify({
+          time: serviceTime.trim(),
+          // A consult is a one-off, so it is never carried into the next
+          // entry -- otherwise the form would quietly default to consult and
+          // the following session would log no minutes at all.
+          type: serviceType === "consult" ? "pull_out" : serviceType,
+        })
       );
     } catch {
       // ignore storage errors
@@ -362,23 +368,24 @@ export default function NewSessionPage() {
                   <label className="block text-[13px] font-medium text-slate-700 mb-1.5">Service Type</label>
                   <select
                     value={serviceType}
-                    onChange={(e) => setServiceType(e.target.value as "pull_out" | "push_in")}
+                    onChange={(e) => setServiceType(e.target.value as "pull_out" | "push_in" | "consult")}
                     className={`${inputClass} cursor-pointer`}
                   >
                     <option value="pull_out">Pull-out</option>
                     <option value="push_in">Push-in</option>
+                    <option value="consult">Consult (teacher contact)</option>
                   </select>
                 </div>
-                {serviceType === "push_in" && (
+                {(serviceType === "push_in" || serviceType === "consult") && (
                   <div>
                     <label className="block text-[13px] font-medium text-slate-700 mb-1.5">
-                      Teacher name / room number
+                      {serviceType === "consult" ? "Who you spoke with" : "Teacher name / room number"}
                     </label>
                     <input
                       type="text"
                       value={pushInNotes}
                       onChange={(e) => setPushInNotes(e.target.value)}
-                      placeholder="e.g. Ms. Rivera — Room 214"
+                      placeholder={serviceType === "consult" ? "e.g. Ms. Rivera" : "e.g. Ms. Rivera — Room 214"}
                       className={inputClass}
                     />
                   </div>

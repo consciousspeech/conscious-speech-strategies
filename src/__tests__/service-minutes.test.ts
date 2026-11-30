@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getWeeklyRequirement, getSessionMinutes } from "@/lib/service-minutes";
+import { getWeeklyRequirement, getSessionMinutes, getDeliveredMinutes, isConsultSession } from "@/lib/service-minutes";
 
 // Every string below is a real `service_minutes` value from the production
 // students table, so this suite doubles as a record of what the field
@@ -220,5 +220,43 @@ describe("getSessionMinutes — the rule absences follow too", () => {
 
   it("still reads a usable time out of a slot with trailing notes", () => {
     expect(getSessionMinutes("2:15-2:45- withdrawled")).toBe(30);
+  });
+});
+
+describe("consult sessions", () => {
+  it("recognises a consult and nothing else", () => {
+    expect(isConsultSession("consult")).toBe(true);
+    expect(isConsultSession("pull_out")).toBe(false);
+    expect(isConsultSession("push_in")).toBe(false);
+    expect(isConsultSession(null)).toBe(false);
+    expect(isConsultSession(undefined)).toBe(false);
+  });
+
+  it("gives a consult no direct-service minutes, however long it ran", () => {
+    for (const time of ["9:00-9:30", "45 min", "", null]) {
+      expect(
+        getDeliveredMinutes({ service_type: "consult", service_time: time })
+      ).toBe(0);
+    }
+  });
+
+  it("still counts pull-out and push-in at their logged length", () => {
+    expect(getDeliveredMinutes({ service_type: "pull_out", service_time: "9:00-9:30" })).toBe(30);
+    expect(getDeliveredMinutes({ service_type: "push_in", service_time: "9:00-9:45" })).toBe(45);
+  });
+
+  it("falls back to a standard session when the type is missing", () => {
+    // Sessions logged before the field existed must keep counting.
+    expect(getDeliveredMinutes({ service_time: "9:00-9:30" })).toBe(30);
+    expect(getDeliveredMinutes({ service_type: null, service_time: null })).toBe(30);
+  });
+
+  it("a week of nothing but consults delivers zero minutes", () => {
+    const week = [
+      { service_type: "consult", service_time: "9:00-9:15" },
+      { service_type: "consult", service_time: "10:00-10:10" },
+    ];
+    const delivered = week.reduce((sum, s) => sum + getDeliveredMinutes(s), 0);
+    expect(delivered).toBe(0);
   });
 });
