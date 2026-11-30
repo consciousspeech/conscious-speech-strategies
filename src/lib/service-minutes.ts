@@ -145,20 +145,25 @@ export function requiresConsult(input: {
 }
 
 /**
- * A student whose service is a consult and nothing else.
+ * A student who owes nothing weekly but is tracked monthly instead -- a
+ * consult, monthly (MPM) minutes, or both.
  *
- * They owe no weekly direct therapy, so a weekly "not seen this week" list is
- * meaningless for them -- the monthly consult panel is what tracks them. A
- * student whose IEP pairs a consult WITH weekly minutes ("LI: 30 MPW SI:
- * Consult") is not consult-only: they still owe those weekly minutes and
- * belong on the weekly lists.
+ * The weekly "not seen this week" list has nothing to say about these
+ * students: they were never due a session that week, so listing them every
+ * week was noise that buried the real misses. The monthly panels track them.
  *
- * A hand-set weekly override also makes a student not consult-only, since it
+ * Deliberately NOT true for a student whose service minutes are blank or
+ * unreadable. They owe something we cannot read, and hiding them would bury
+ * a gap rather than close it -- they stay visible until their minutes are
+ * recorded properly.
+ *
+ * Also not true when a weekly figure exists alongside: "LI: 30 MPW SI:
+ * Consult" still owes its weekly sessions, and a hand-set weekly override
  * states a weekly obligation outright.
  */
-export function isConsultOnly(input: WeeklyRequirementInput): boolean {
-  if (!requiresConsult(input)) return false;
-  return getWeeklyRequirement(input).minutes == null;
+export function isMonthlyOnly(input: WeeklyRequirementInput): boolean {
+  if (getWeeklyRequirement(input).minutes != null) return false;
+  return requiresConsult(input) || getMonthlyRequirement(input).minutes != null;
 }
 
 /**

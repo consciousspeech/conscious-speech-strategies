@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getWeeklyRequirement, getSessionMinutes, getDeliveredMinutes, isConsultSession, getMonthlyRequirement, requiresConsult, isConsultOnly } from "@/lib/service-minutes";
+import { getWeeklyRequirement, getSessionMinutes, getDeliveredMinutes, isConsultSession, getMonthlyRequirement, requiresConsult, isMonthlyOnly } from "@/lib/service-minutes";
 
 // Every string below is a real `service_minutes` value from the production
 // students table, so this suite doubles as a record of what the field
@@ -325,10 +325,10 @@ describe("requiresConsult", () => {
   });
 });
 
-describe("isConsultOnly", () => {
+describe("isMonthlyOnly", () => {
   it("is true for a student whose whole service is a consult", () => {
     for (const text of ["Consult", "consult", "CONSULT", "LI Consult"]) {
-      expect(isConsultOnly({ studentText: text }), text).toBe(true);
+      expect(isMonthlyOnly({ studentText: text }), text).toBe(true);
     }
   });
 
@@ -340,30 +340,56 @@ describe("isConsultOnly", () => {
       "LI: 30 MPW SI: Consult",
       "LI: 60 MPW, SI: Consult",
     ]) {
-      expect(isConsultOnly({ studentText: text }), text).toBe(false);
+      expect(isMonthlyOnly({ studentText: text }), text).toBe(false);
     }
   });
 
   it("is true when a consult sits alongside MONTHLY minutes", () => {
     // Monthly minutes are not a weekly obligation, so a weekly list still
     // has nothing to say about this student.
-    expect(isConsultOnly({ studentText: "ST: consult, LI 60 MPM" })).toBe(true);
+    expect(isMonthlyOnly({ studentText: "ST: consult, LI 60 MPM" })).toBe(true);
   });
 
   it("is false once a weekly override is set by hand", () => {
-    expect(isConsultOnly({ studentText: "Consult", override: 30 })).toBe(false);
+    expect(isMonthlyOnly({ studentText: "Consult", override: 30 })).toBe(false);
   });
 
-  it("is false for students with no consult at all", () => {
-    for (const text of ["30 MPW", "120 MPM", ""]) {
-      expect(isConsultOnly({ studentText: text }), text).toBe(false);
+  it("is false for students with weekly minutes, or none recorded", () => {
+    // "120 MPM" used to belong here, when this only covered consults. It is
+    // now monthly-only too, and covered in the monthly-minutes group below.
+    for (const text of ["30 MPW", "", "SI- 30 MPW, LI- 30 MPW"]) {
+      expect(isMonthlyOnly({ studentText: text }), JSON.stringify(text)).toBe(false);
     }
   });
 
   it("follows the current IEP, not the older student record", () => {
     // An IEP rewritten from consult to real minutes puts them back on the
     // weekly list; the reverse takes them off it.
-    expect(isConsultOnly({ iepText: "30 MPW", studentText: "Consult" })).toBe(false);
-    expect(isConsultOnly({ iepText: "Consult", studentText: "30 MPW" })).toBe(true);
+    expect(isMonthlyOnly({ iepText: "30 MPW", studentText: "Consult" })).toBe(false);
+    expect(isMonthlyOnly({ iepText: "Consult", studentText: "30 MPW" })).toBe(true);
+  });
+});
+
+describe("isMonthlyOnly, monthly-minutes students", () => {
+  it("is true for students on monthly minutes alone", () => {
+    for (const text of ["60 MPM", "120 MPM", "SI: 180 MPM, LI: 60 MPM", "LI- 90 MPM"]) {
+      expect(isMonthlyOnly({ studentText: text }), text).toBe(true);
+    }
+  });
+
+  it("is false when weekly minutes sit alongside the monthly ones", () => {
+    // "45 MPW/ 180 MPM" owes 45 minutes every week, so the weekly list
+    // still applies to them.
+    expect(isMonthlyOnly({ studentText: "45 MPW/ 180 MPM" })).toBe(false);
+  });
+
+  it("stays false for blank or unreadable minutes, so a real gap is not hidden", () => {
+    for (const text of ["", "   ", "see IEP", "450 per quarter"]) {
+      expect(isMonthlyOnly({ studentText: text }), JSON.stringify(text)).toBe(false);
+    }
+  });
+
+  it("is false once a weekly override is set by hand", () => {
+    expect(isMonthlyOnly({ studentText: "120 MPM", override: 30 })).toBe(false);
   });
 });
