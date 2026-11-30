@@ -145,6 +145,23 @@ export function requiresConsult(input: {
 }
 
 /**
+ * A student whose service is a consult and nothing else.
+ *
+ * They owe no weekly direct therapy, so a weekly "not seen this week" list is
+ * meaningless for them -- the monthly consult panel is what tracks them. A
+ * student whose IEP pairs a consult WITH weekly minutes ("LI: 30 MPW SI:
+ * Consult") is not consult-only: they still owe those weekly minutes and
+ * belong on the weekly lists.
+ *
+ * A hand-set weekly override also makes a student not consult-only, since it
+ * states a weekly obligation outright.
+ */
+export function isConsultOnly(input: WeeklyRequirementInput): boolean {
+  if (!requiresConsult(input)) return false;
+  return getWeeklyRequirement(input).minutes == null;
+}
+
+/**
  * Work out a student's weekly required minutes.
  *
  * Precedence is deliberate:

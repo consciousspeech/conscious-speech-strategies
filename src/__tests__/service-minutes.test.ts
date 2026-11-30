@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getWeeklyRequirement, getSessionMinutes, getDeliveredMinutes, isConsultSession, getMonthlyRequirement, requiresConsult } from "@/lib/service-minutes";
+import { getWeeklyRequirement, getSessionMinutes, getDeliveredMinutes, isConsultSession, getMonthlyRequirement, requiresConsult, isConsultOnly } from "@/lib/service-minutes";
 
 // Every string below is a real `service_minutes` value from the production
 // students table, so this suite doubles as a record of what the field
@@ -322,5 +322,48 @@ describe("requiresConsult", () => {
     // imported record still says so.
     expect(requiresConsult({ iepText: "30 MPW", studentText: "Consult" })).toBe(false);
     expect(requiresConsult({ iepText: "Consult", studentText: "30 MPW" })).toBe(true);
+  });
+});
+
+describe("isConsultOnly", () => {
+  it("is true for a student whose whole service is a consult", () => {
+    for (const text of ["Consult", "consult", "CONSULT", "LI Consult"]) {
+      expect(isConsultOnly({ studentText: text }), text).toBe(true);
+    }
+  });
+
+  it("is false when a consult sits alongside weekly minutes", () => {
+    // These three still owe their weekly sessions, so they stay on the
+    // weekly lists.
+    for (const text of [
+      "LI 30 MPW SI Consult",
+      "LI: 30 MPW SI: Consult",
+      "LI: 60 MPW, SI: Consult",
+    ]) {
+      expect(isConsultOnly({ studentText: text }), text).toBe(false);
+    }
+  });
+
+  it("is true when a consult sits alongside MONTHLY minutes", () => {
+    // Monthly minutes are not a weekly obligation, so a weekly list still
+    // has nothing to say about this student.
+    expect(isConsultOnly({ studentText: "ST: consult, LI 60 MPM" })).toBe(true);
+  });
+
+  it("is false once a weekly override is set by hand", () => {
+    expect(isConsultOnly({ studentText: "Consult", override: 30 })).toBe(false);
+  });
+
+  it("is false for students with no consult at all", () => {
+    for (const text of ["30 MPW", "120 MPM", ""]) {
+      expect(isConsultOnly({ studentText: text }), text).toBe(false);
+    }
+  });
+
+  it("follows the current IEP, not the older student record", () => {
+    // An IEP rewritten from consult to real minutes puts them back on the
+    // weekly list; the reverse takes them off it.
+    expect(isConsultOnly({ iepText: "30 MPW", studentText: "Consult" })).toBe(false);
+    expect(isConsultOnly({ iepText: "Consult", studentText: "30 MPW" })).toBe(true);
   });
 });

@@ -9,6 +9,7 @@ import {
   getDeliveredMinutes,
   getMonthlyRequirement,
   requiresConsult,
+  isConsultOnly,
 } from "@/lib/service-minutes";
 
 interface ScheduleSession {
@@ -337,6 +338,17 @@ export default function SchedulePage() {
         );
         const unseenStudents = g.roster
           .filter((st) => !seenIds.has(st.id))
+          // A consult-only student owes no weekly therapy, so missing a week
+          // is not a miss. They are tracked by the monthly consult panel
+          // below instead of nagging here every single week.
+          .filter(
+            (st) =>
+              !isConsultOnly({
+                iepText: st.iep_service_minutes,
+                studentText: st.service_minutes,
+                override: st.required_minutes_per_week,
+              })
+          )
           .sort((a, b) => a.name.localeCompare(b.name));
 
         // Minute-level check, for students we know a weekly requirement for.
