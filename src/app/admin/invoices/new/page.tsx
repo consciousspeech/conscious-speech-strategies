@@ -25,16 +25,42 @@ export default function NewInvoicePage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [hourEntries, setHourEntries] = useState<HourEntry[]>([]);
-  const [fees, setFees] = useState<{ date: string; description: string; amount: string }[]>([]);
+  const [fees, setFees] = useState<{ date: string; invoiceNumber: string; description: string; amount: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  function addFee() {
-    setFees((prev) => [...prev, { date: "", description: "", amount: "" }]);
+  /**
+   * What the fee line says on the invoice.
+   *
+   * The invoice it relates to is its own field rather than something to
+   * remember to type, so "which one was late" is stated the same way every
+   * time: "Late fee \u2014 Invoice #108". A note on its own still works for
+   * anything that is not about another invoice.
+   */
+  function feeDescription(fee: { invoiceNumber: string; description: string }): string {
+    const note = fee.description.trim();
+    const num = fee.invoiceNumber.trim().replace(/^#/, "");
+    if (!num) return note;
+    return `${note || "Late fee"} \u2014 Invoice #${num}`;
   }
-  function updateFee(idx: number, field: "date" | "description" | "amount", value: string) {
+
+  function addFee() {
+    setFees((prev) => [...prev, { date: "", invoiceNumber: "", description: "", amount: "" }]);
+  }
+  function updateFee(idx: number, field: "date" | "invoiceNumber" | "description" | "amount", value: string) {
     setFees((prev) => prev.map((f, i) => (i === idx ? { ...f, [field]: value } : f)));
   }
+  /** A fee row the user has started but that would not save as it stands. */
+  function describeIncompleteFee(f: { invoiceNumber: string; description: string; amount: string }): string | null {
+    const amt = parseFloat(f.amount);
+    const hasAmount = f.amount.trim() !== "" && !isNaN(amt) && amt !== 0;
+    const hasText = feeDescription(f) !== "";
+    if (!hasAmount && !hasText) return null; // untouched row, ignore
+    if (!hasAmount) return "it has no amount";
+    if (!hasText) return "it has no description or invoice number";
+    return null;
+  }
+
   function removeFee(idx: number) {
     setFees((prev) => prev.filter((_, i) => i !== idx));
   }
@@ -50,6 +76,20 @@ export default function NewInvoicePage() {
 
   async function pullHours() {
     if (!schoolId || !dateFrom || !dateTo) return alert("Select a school and date range.");
+
+    // A fee with an amount but nothing written, or vice versa, used to be
+    // dropped without a word -- the invoice saved and the fee simply was not
+    // on it. Say so and let her fix it instead.
+    const incomplete = fees
+      .map((f, i) => ({ i, why: describeIncompleteFee(f) }))
+      .filter((r) => r.why);
+    if (incomplete.length > 0) {
+      return alert(
+        incomplete
+          .map((r) => `Fee ${r.i + 1} will not be saved because ${r.why}.`)
+          .join("\n") + "\n\nFill it in or remove the row."
+      );
+    }
     setLoading(true);
 
     let query = supabase
@@ -174,7 +214,7 @@ export default function NewInvoicePage() {
     const feeLines = fees
       .filter((f) => {
         const amt = parseFloat(f.amount);
-        return f.description.trim() && !isNaN(amt) && amt !== 0;
+        return feeDescription(f) && !isNaN(amt) && amt !== 0;
       })
       .map((f) => ({
         invoice_id: invoice.id,
@@ -183,10 +223,22 @@ export default function NewInvoicePage() {
         hours: 0,
         rate: 0,
         amount: parseFloat(f.amount),
-        description: f.description.trim(),
+        description: feeDescription(f),
       }));
     if (feeLines.length > 0) {
-      await supabase.from("invoice_lines").insert(feeLines);
+      // Previously this result was discarded, so a rejected fee vanished
+      // without a word and the invoice looked fine until someone read it.
+      const { error: feeError } = await supabase.from("invoice_lines").insert(feeLines);
+      if (feeError) {
+        setSaving(false);
+        alert(
+          "The invoice was created, but the fees could not be added: " +
+            feeError.message +
+            "\n\nOpen the invoice to check before sending it."
+        );
+        router.push(`/admin/invoices/${invoice.id}`);
+        return;
+      }
     }
 
     router.push(`/admin/invoices/${invoice.id}`);
@@ -301,9 +353,21 @@ export default function NewInvoicePage() {
                       className={`${inputClass} w-40 tabular-nums`}
                       title="Date for this fee (defaults to invoice end date if blank)"
                     />
+                    <div className="relative w-36">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">#</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="Invoice"
+                        value={fee.invoiceNumber}
+                        onChange={(e) => updateFee(idx, "invoiceNumber", e.target.value)}
+                        className={`${inputClass} pl-7 tabular-nums`}
+                        title="Which invoice this fee is for — the one that was paid late"
+                      />
+                    </div>
                     <input
                       type="text"
-                      placeholder="Description (e.g. Late fee — Invoice #119)"
+                      placeholder="Note (defaults to &quot;Late fee&quot;)"
                       value={fee.description}
                       onChange={(e) => updateFee(idx, "description", e.target.value)}
                       className={`${inputClass} flex-1`}
@@ -326,6 +390,18 @@ export default function NewInvoicePage() {
                     </button>
                   </div>
                 ))}
+                {fees.some((f) => feeDescription(f)) && (
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5">
+                    <p className="text-[11px] font-medium text-slate-400 mb-1">
+                      These will read on the invoice as
+                    </p>
+                    {fees.filter((f) => feeDescription(f)).map((f, i) => (
+                      <p key={i} className="text-[13px] text-slate-700 italic">
+                        {feeDescription(f)}
+                      </p>
+                    ))}
+                  </div>
+                )}
                 <div className="border-t border-slate-200 pt-3 mt-3 flex items-center justify-between">
                   <span className="text-[13px] font-semibold text-slate-700">Fees subtotal</span>
                   <span className="text-[15px] font-bold text-slate-900 tabular-nums">${feesAmount.toFixed(2)}</span>
