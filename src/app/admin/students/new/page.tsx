@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 import type { School } from "@/lib/supabase/types";
+import { allowedSchoolIds } from "@/lib/staff-schools";
 
 export default function NewStudentPage() {
   const supabase = createClient();
@@ -17,10 +18,25 @@ export default function NewStudentPage() {
   });
   const [goals, setGoals] = useState([{ description: "" }]);
 
+  // Staff may only file a student under a school they are assigned to, so
+  // the list is narrowed to those rather than offering a choice that fails
+  // at save.
+  const [noSchools, setNoSchools] = useState(false);
+
   useEffect(() => {
-    supabase.from("schools").select("*").eq("archived", false).order("name").then(({ data }) => {
-      if (data) setSchools(data);
-    });
+    async function loadSchools() {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data: profile } = await supabase
+        .from("profiles").select("role").eq("id", user.id).single();
+      const allowed = await allowedSchoolIds(supabase, user.id, profile?.role === "admin");
+      const { data } = await supabase
+        .from("schools").select("*").eq("archived", false).order("name");
+      const list = (data || []).filter((s) => !allowed || allowed.includes(s.id));
+      setSchools(list);
+      setNoSchools(list.length === 0);
+    }
+    loadSchools();
   }, []);
 
   function addGoal() {
@@ -110,6 +126,12 @@ export default function NewStudentPage() {
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
+              {noSchools && (
+                <p className="text-[12px] text-amber-700 mt-1.5">
+                  You aren&apos;t assigned to any schools yet, so there is nowhere to file a
+                  student. Ask Rachel to assign your schools first.
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-[13px] font-medium text-slate-700 mb-1.5">Student Number</label>

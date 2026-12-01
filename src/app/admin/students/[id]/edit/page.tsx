@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useParams, useRouter } from "next/navigation";
 import type { School, Goal } from "@/lib/supabase/types";
 import { getWeeklyRequirement } from "@/lib/service-minutes";
+import { allowedSchoolIds } from "@/lib/staff-schools";
 
 /** Blank clears the override (back to reading the IEP text); junk is ignored. */
 function parseOverrideMinutes(raw: string): number | null {
@@ -35,6 +36,9 @@ export default function EditStudentPage() {
   // Row id of the student's current IEP, so a save updates that exact record
   // instead of creating a second one.
   const [currentIepId, setCurrentIepId] = useState<string | null>(null);
+  // Archiving a student stays with admins, so the button is hidden rather
+  // than offered and then refused by the database.
+  const [isAdmin, setIsAdmin] = useState(false);
   const [existingGoals, setExistingGoals] = useState<Goal[]>([]);
   const [newGoals, setNewGoals] = useState<{ description: string }[]>([]);
 
@@ -81,7 +85,20 @@ export default function EditStudentPage() {
       setServiceMinutesText(student.service_minutes ?? null);
     }
     if (goalsData) setExistingGoals(goalsData);
-    if (schoolsData) setSchools(schoolsData);
+    const { data: { user } } = await supabase.auth.getUser();
+    let admin = false;
+    if (user) {
+      const { data: profile } = await supabase
+        .from("profiles").select("role").eq("id", user.id).single();
+      admin = profile?.role === "admin";
+      setIsAdmin(admin);
+    }
+    if (schoolsData) {
+      // Staff can only move a student between their own schools; offering
+      // the rest would fail at save.
+      const allowed = user ? await allowedSchoolIds(supabase, user.id, admin) : null;
+      setSchools(schoolsData.filter((sc) => !allowed || allowed.includes(sc.id)));
+    }
   }
 
   function updateExistingGoal(id: string, desc: string) {
@@ -319,6 +336,7 @@ export default function EditStudentPage() {
           <button type="button" onClick={() => router.back()}
             className="px-6 py-2.5 rounded-lg font-medium text-[13px] text-slate-500 hover:bg-slate-100 transition-colors cursor-pointer">Cancel</button>
           <div className="flex-1" />
+          {isAdmin && (
           <button type="button" disabled={deleting} onClick={async () => {
             if (!confirm("Archive this student? They will be hidden from the active list but can be restored later.")) return;
             setDeleting(true);
@@ -328,6 +346,7 @@ export default function EditStudentPage() {
             className="px-4 py-2.5 rounded-lg font-medium text-[13px] text-red-600 hover:bg-red-50 border border-red-200 transition-colors cursor-pointer disabled:opacity-50">
             {deleting ? "Archiving..." : "Archive Student"}
           </button>
+          )}
         </div>
       </form>
     </div>
